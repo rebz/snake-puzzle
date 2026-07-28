@@ -37,7 +37,10 @@ function isTextEntry(node) {
  *
  * @param {EventTarget} target  usually window
  * @param {{move?: (dir: string) => void, undo?: () => void,
- *          restart?: () => void, toggleLevelSelect?: () => void}} handlers
+ *          restart?: () => void, toggleLevelSelect?: () => void,
+ *          capturesArrows?: () => boolean}} handlers
+ *   `capturesArrows` is asked whether the arrow keys should be swallowed;
+ *   return false to let them through to the page. Defaults to true.
  * @returns {() => void} detach
  */
 export function attachInput(target, handlers = {}) {
@@ -54,8 +57,11 @@ export function attachInput(target, handlers = {}) {
     const dir = MOVE_KEYS[key];
     const isArrow = ARROWS.has(key);
 
-    // Arrows must never scroll the page, whether or not we act on them.
-    if (isArrow) event.preventDefault();
+    // Arrows must not scroll the page while the worm is being driven, but the
+    // level-select panel is scrollable and needs them, so let the consumer say
+    // when it is claiming them.
+    const claimsArrows = handlers.capturesArrows ? handlers.capturesArrows() !== false : true;
+    if (isArrow && claimsArrows) event.preventDefault();
 
     if (dir) {
       if (!allowRepeat(event)) return;

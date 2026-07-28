@@ -22,6 +22,7 @@ import { writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIRECTIONS, initialState, parseLevel, stateKey, step } from '../src/rules.js';
+import { solve } from '../src/solver.js';
 import { LEVEL_DEFS } from '../src/levels.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -217,11 +218,12 @@ async function main() {
 
     await cdp.shot('01-start');
 
-    // --- solve level 01: right right up right right right
-    for (const dir of ['right', 'right', 'up', 'right', 'right', 'right']) {
-      await cdp.key(DIR_KEY[dir]);
-    }
-    await sleep(700);
+    // --- solve level 01, playing the solver's own answer
+    const solveLevel = async (def) => {
+      for (const dir of solve(parseLevel(def))) await cdp.key(DIR_KEY[dir]);
+      await sleep(700);
+    };
+    await solveLevel(LEVEL_DEFS[0]);
     await cdp.shot('02-win');
 
     const bodyText = () => cdp.evaluate('document.body.innerText');
@@ -237,6 +239,23 @@ async function main() {
     await sleep(1400);
     const afterReload = await cdp.evaluate(`JSON.stringify(Object.entries(localStorage).map(([k,v]) => k + '=' + v).join(' | '))`);
     check('progress survives a reload', /01/.test(afterReload), afterReload.slice(0, 120));
+
+    // --- a win must MERGE into stored progress, not overwrite it.
+    //     Regression: progress used to be snapshotted at boot and saved as a
+    //     whole blob, so a second tab's win silently erased the first tab's —
+    //     which could re-lock a level the player had already beaten.
+    const KEY = 'snake-puzzle:progress:v1';
+    await cdp.evaluate(
+      `localStorage.setItem('${KEY}', JSON.stringify(
+         { version: 1, completed: ['01', '07'], best: { '01': 6, '07': 30 } }))`
+    );
+    await cdp.evaluate(`location.hash = '#level=02'`);
+    await sleep(900);
+    await solveLevel(LEVEL_DEFS[1]);
+    const merged = await cdp.evaluate(`localStorage.getItem('${KEY}')`);
+    check('a win merges with progress written by another tab',
+      /"07"/.test(merged) && /"01"/.test(merged) && /"02"/.test(merged),
+      merged);
 
     // --- deep link
     await cdp.evaluate(`location.hash = '#level=05'`);
@@ -291,7 +310,14 @@ async function main() {
       }
     }
 
-    // --- level select
+    // --- level select, from a known progress state so unlock counts are exact
+    await cdp.evaluate(
+      `localStorage.setItem('${KEY}', JSON.stringify(
+         { version: 1, completed: ['01'], best: { '01': 6 } }))`
+    );
+    await cdp.evaluate(`location.hash = ''`);
+    await cdp.send('Page.reload');
+    await sleep(1400);
     await cdp.key('Escape');
     await sleep(700);
     await cdp.shot('04-levels');

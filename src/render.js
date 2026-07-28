@@ -243,31 +243,48 @@ export function createRenderer(canvas) {
     g.fillRect(0, 0, cssW, cssH);
 
     // --- sun disc
-    g.save();
-    g.beginPath();
-    g.arc(cx, cyc, sunR, 0, Math.PI * 2);
-    g.clip();
-    const sunGrad = g.createLinearGradient(0, cyc - sunR, 0, cyc + sunR);
+    //
+    // Built on its own surface rather than straight onto the sky. The scanline
+    // slices are cut with destination-out, and cutting them directly into the
+    // sky layer would punch clean through the gradient, the stars and the bloom
+    // as well, leaving genuinely transparent bands. That both hid the sky the
+    // gaps are supposed to reveal and, because the layer was then blitted over
+    // an uncleared canvas, let every translucent full-canvas wash accumulate
+    // inside those bands frame after frame.
+    const sunSize = Math.ceil(sunR * 2);
+    const sun = makeSurface(Math.max(1, Math.round(sunSize * dpr)), Math.max(1, Math.round(sunSize * dpr)));
+    sun.width = Math.max(1, Math.round(sunSize * dpr));
+    sun.height = Math.max(1, Math.round(sunSize * dpr));
+    const sctx = sun.getContext('2d');
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    sctx.save();
+    sctx.beginPath();
+    sctx.arc(sunR, sunR, sunR, 0, Math.PI * 2);
+    sctx.clip();
+    const sunGrad = sctx.createLinearGradient(0, 0, 0, sunR * 2);
     sunGrad.addColorStop(0, '#ffe98a');
     sunGrad.addColorStop(0.32, '#ffb03c');
     sunGrad.addColorStop(0.62, '#ff5b6e');
     sunGrad.addColorStop(1, '#e4189b');
-    g.fillStyle = sunGrad;
-    g.fillRect(cx - sunR, cyc - sunR, sunR * 2, sunR * 2);
+    sctx.fillStyle = sunGrad;
+    sctx.fillRect(0, 0, sunR * 2, sunR * 2);
 
     // scanline slices: hairlines high on the disc, widening all the way down
-    g.globalCompositeOperation = 'destination-out';
-    g.fillStyle = '#000';
-    let y = cyc - sunR * 0.86;
+    sctx.globalCompositeOperation = 'destination-out';
+    sctx.fillStyle = '#000';
+    let y = sunR - sunR * 0.86;
     let k = 0;
-    while (y < cyc + sunR) {
+    while (y < sunR * 2) {
       const gapH = 1.2 + Math.pow(k, 1.5) * sunR * 0.0042;
-      g.fillRect(cx - sunR, y, sunR * 2, gapH);
+      sctx.fillRect(0, y, sunR * 2, gapH);
       y += gapH + Math.max(3, sunR * 0.055);
       k++;
     }
-    g.globalCompositeOperation = 'source-over';
-    g.restore();
+    sctx.restore();
+
+    // Composited normally, so the slices show the sky behind rather than a hole.
+    g.drawImage(sun, cx - sunR, cyc - sunR, sunR * 2, sunR * 2);
 
     // --- ground: painted after the sun so it clips the sun's foot
     const gg = g.createLinearGradient(0, horizonY, 0, cssH);
@@ -568,7 +585,7 @@ export function createRenderer(canvas) {
       ctx.lineTo(x0 + wTooth, base);
       ctx.closePath();
     }
-    return { restore: () => ctx.restore(), base, left, width };
+    return { restore: () => ctx.restore(), base, tip, left, width };
   }
 
   function drawSpikes(time) {
@@ -591,13 +608,16 @@ export function createRenderer(canvas) {
 
     // Chrome teeth.
     for (const s of spikes) {
-      const top = py(s.y);
-      const g = ctx.createLinearGradient(0, top, 0, top + cell);
+      const h = spikeTeeth(s, inset);
+      // Built AFTER spikeTeeth applies its translate/rotate. Canvas resolves
+      // gradient coordinates through the CTM at paint time, so a gradient
+      // expressed in board coordinates lands a whole cell-centre away from the
+      // teeth and every spike fills with the clamped first stop — flat white.
+      const g = ctx.createLinearGradient(0, h.tip, 0, h.base);
       g.addColorStop(0, '#ffffff');
       g.addColorStop(0.45, '#cfe6f5');
       g.addColorStop(1, '#6d7f96');
       ctx.fillStyle = g;
-      const h = spikeTeeth(s, inset);
       ctx.fill();
       ctx.strokeStyle = rgba(255, 60, 90, 0.9);
       ctx.lineWidth = 1;
@@ -1025,8 +1045,11 @@ export function createRenderer(canvas) {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
 
+    // Clear first so a frame never composites onto its predecessor. The sky
+    // layer is opaque, so this is belt-and-braces — but `draw` is documented as
+    // a pure function of (state, view) and this is what makes that true.
+    ctx.clearRect(0, 0, cssW, cssH);
     if (sky) ctx.drawImage(sky, 0, 0, cssW, cssH);
-    else ctx.clearRect(0, 0, cssW, cssH);
     drawFloor(time);
 
     if (!level || !statics) return;
@@ -1035,10 +1058,17 @@ export function createRenderer(canvas) {
       const b = stageBox;
       ctx.drawImage(stage, b.x * dpr, b.y * dpr, b.w * dpr, b.h * dpr, b.x, b.y, b.w, b.h);
     }
+
+    // The worm glides from `prev` to `state`, so anything it interacts with on
+    // the way must stay in its pre-move condition until the glide lands.
+    // Otherwise an eaten apple pops out of existence the instant the key is
+    // pressed, and the portal lights up before the last apple is swallowed.
+    const settled = v.prev && v.t < 1 ? v.prev : state;
+
     drawPanelPulse(time);
     drawSpikes(time);
-    drawPortal(state, time);
-    drawApples(state, time);
+    drawPortal(settled, time);
+    drawApples(settled, time);
     drawWorm(state, v);
     drawStatusWash(state, v);
   }

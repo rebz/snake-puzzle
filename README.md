@@ -77,7 +77,16 @@ of a second implementation that might drift.
 node --test 'tests/*.test.mjs'      # rules engine unit tests
 node tools/verify-levels.mjs        # prove every level is solvable and non-trivial
 node tools/preview.mjs --id 07      # watch a level's optimal solution, frame by frame
+node tools/smoke-test.mjs           # play the real page in headless Chrome
 ```
+
+`smoke-test.mjs` drives the actual page over the Chrome DevTools protocol with real key
+events, so it covers the wiring the unit tests cannot: modules loading, input reaching
+the state machine, overlays appearing, progress merging correctly, and the console
+staying clean. It needs Chrome (override the path with `CHROME=...`) but no packages.
+Its move sequences — including the one that kills the worm — are derived from the rules
+engine at run time rather than hard-coded, so editing a level cannot quietly turn a
+check into a no-op.
 
 `verify-levels.mjs` is the real test suite for level design. For each level it explores
 the entire reachable state space and gates on two things: the optimal solution length

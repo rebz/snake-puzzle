@@ -195,9 +195,13 @@ export function boot(root) {
     syncStats();
 
     if (result.status === 'win') {
-      const previousBest = bestFor(progress, level.id);
+      // Re-read before writing. saveProgress overwrites the whole blob, so
+      // merging into the snapshot taken at boot would erase anything a second
+      // tab recorded in the meantime — including re-locking a beaten level.
+      const stored = loadProgress();
+      const previousBest = bestFor(stored, level.id);
       const isNewBest = previousBest == null || result.state.moves < previousBest;
-      progress = recordWin(progress, level.id, result.state.moves);
+      progress = recordWin(stored, level.id, result.state.moves);
       saveProgress(progress);
       ui.setLevel({
         number: index + 1,
@@ -298,6 +302,10 @@ export function boot(root) {
 
   const detachInput = attachInput(globalThis, {
     move,
+    // Release the arrow keys while the level picker is up: it is the one
+    // scrollable box in the app, and swallowing them there kills keyboard
+    // scrolling without moving the worm either.
+    capturesArrows: () => !ui.isLevelsOpen(),
     undo: () => {
       if (ui.isLevelsOpen()) return;
       undo();
