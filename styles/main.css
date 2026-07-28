@@ -1,0 +1,521 @@
+/*
+ * Snake Puzzle — page chrome.
+ *
+ * The canvas is the hero. Everything here is deliberately quiet: thin rules,
+ * muted text, one accent used sparingly. Retune the whole theme from the custom
+ * properties in :root — nothing below hard-codes a colour.
+ */
+
+:root {
+  /* palette */
+  --bg: #06060d;
+  --bg-glow-a: #12123a;
+  --bg-glow-b: #1a0a2e;
+  --panel: rgba(16, 17, 34, 0.72);
+  --panel-solid: #0e0f1e;
+  --line: rgba(150, 160, 230, 0.16);
+  --line-strong: rgba(150, 160, 230, 0.34);
+  --text: #e9ecff;
+  --muted: #8f97c4;
+  --dim: #5d6394;
+  --accent: #67e8f9;
+  --accent-2: #c084fc;
+  --good: #9dff4f;
+  --bad: #ff5c7a;
+
+  /* shape */
+  --radius: 14px;
+  --radius-sm: 9px;
+  --gap: clamp(0.5rem, 1.4vw, 1rem);
+  --pad: clamp(0.65rem, 2vw, 1.25rem);
+  --font: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --stage-ratio: 1.4; /* level width / height; main.js retunes it per level */
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(120% 80% at 12% -10%, var(--bg-glow-a) 0%, transparent 60%),
+    radial-gradient(120% 90% at 92% 110%, var(--bg-glow-b) 0%, transparent 62%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: clamp(13px, 1.5vw, 15px);
+  line-height: 1.45;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------------ shell */
+
+.app {
+  height: 100dvh;
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: var(--gap);
+  padding: var(--pad);
+  padding-bottom: max(var(--pad), env(safe-area-inset-bottom));
+}
+
+/* -------------------------------------------------------------------- HUD */
+
+.hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  backdrop-filter: blur(6px);
+}
+
+.hud__level {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.hud__badge {
+  font-size: 1.35em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.hud__name {
+  color: var(--text);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 0.86em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud__stats {
+  display: flex;
+  gap: clamp(0.75rem, 2.5vw, 1.75rem);
+  margin-inline-start: auto;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+.stat__label {
+  font-size: 0.68em;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.stat__value {
+  font-size: 1.15em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.hud__levels {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+/* ------------------------------------------------------------------ stage */
+
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  container-type: size;
+}
+
+/*
+ * Fit the frame to the level's aspect ratio without ever overflowing. Width is
+ * derived from the container's height and vice versa, so neither axis depends
+ * on the child and nothing can distort. Browsers without container query units
+ * keep the plain 100% pair above and let the renderer letterbox instead.
+ */
+.frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  width: min(100%, calc(100cqh * var(--stage-ratio, 1.4)));
+  height: min(100%, calc(100cqw / var(--stage-ratio, 1.4)));
+  max-width: min(100%, 1180px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #0b0b16;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 24px 60px -30px color-mix(in srgb, var(--accent-2) 45%, transparent);
+}
+
+.board {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.frame.is-nudging {
+  animation: nudge 190ms cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+
+@keyframes nudge {
+  0% {
+    transform: translate(0, 0);
+  }
+  35% {
+    transform: translate(var(--nudge-x, 0), var(--nudge-y, 0));
+  }
+  70% {
+    transform: translate(calc(var(--nudge-x, 0) * -0.35), calc(var(--nudge-y, 0) * -0.35));
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+/* ------------------------------------------------------------------ hints */
+
+.hint {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.1rem;
+  color: var(--dim);
+  font-size: 0.78em;
+  letter-spacing: 0.06em;
+}
+
+.hint__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.hint__label {
+  margin-inline-start: 0.15rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.55em;
+  padding: 0.08em 0.4em;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.92em;
+  text-align: center;
+}
+
+.notice {
+  margin: 0;
+  color: var(--bad);
+  font-size: 0.78em;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.btn {
+  appearance: none;
+  padding: 0.5em 1.05em;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 90ms ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--accent);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  box-shadow: 0 0 18px -6px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--muted);
+}
+
+:where(button, .tile):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------- overlays */
+
+.overlays {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: radial-gradient(60% 60% at 50% 50%, rgba(6, 6, 13, 0.72), rgba(6, 6, 13, 0.92));
+  backdrop-filter: blur(2px);
+  pointer-events: auto;
+  animation: fade 160ms ease both;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.overlay__card {
+  width: min(30rem, 100%);
+  padding: clamp(1rem, 3vw, 1.75rem);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-solid);
+  text-align: center;
+  box-shadow: 0 30px 70px -35px #000;
+}
+
+.overlay__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.5em;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.overlay--win .overlay__title {
+  color: var(--good);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--good) 45%, transparent);
+}
+
+.overlay--death .overlay__title {
+  color: var(--bad);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--bad) 45%, transparent);
+}
+
+.overlay__detail {
+  margin: 0 0 0.35rem;
+  color: var(--text);
+}
+
+.overlay__meta {
+  margin: 0 0 1.15rem;
+  min-height: 1.2em;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.overlay__meta.is-highlight {
+  color: var(--accent);
+}
+
+.overlay__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+/* ----------------------------------------------------------- level select */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(4, 4, 10, 0.78);
+  backdrop-filter: blur(4px);
+  animation: fade 140ms ease both;
+}
+
+.modal__panel {
+  width: min(34rem, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: clamp(0.9rem, 3vw, 1.5rem);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-solid);
+  box-shadow: 0 30px 80px -40px #000;
+}
+
+.modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.modal__title {
+  margin: 0;
+  font-size: 1.1em;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.modal__foot {
+  margin: 1rem 0 0;
+  color: var(--dim);
+  font-size: 0.76em;
+}
+
+.levelgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.4rem, 1fr));
+  gap: 0.5rem;
+}
+
+.tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  aspect-ratio: 1;
+  padding: 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.tile:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tile__num {
+  font-size: 1.2em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile__meta {
+  font-size: 0.68em;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+
+.tile--done {
+  border-color: color-mix(in srgb, var(--good) 45%, transparent);
+}
+
+.tile--done .tile__meta {
+  color: color-mix(in srgb, var(--good) 75%, var(--muted));
+}
+
+.tile--current {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.tile--locked {
+  color: var(--dim);
+  background: rgba(255, 255, 255, 0.015);
+  border-style: dashed;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+/* ------------------------------------------------------------- responsive */
+
+@media (max-width: 34rem) {
+  .hud {
+    padding: 0.45rem 0.6rem;
+  }
+
+  .hud__name {
+    display: none;
+  }
+
+  .hud__stats {
+    gap: 0.9rem;
+  }
+
+  .hud__levels kbd {
+    display: none;
+  }
+
+  .hint {
+    font-size: 0.72em;
+    gap: 0.25rem 0.7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
